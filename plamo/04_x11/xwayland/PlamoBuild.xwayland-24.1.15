@@ -1,9 +1,9 @@
 #!/bin/sh
 ##############################################################
 pkgbase="xwayland"
-vers="24.1.13"
+vers="24.1.15"
 url="https://www.x.org/pub/individual/xserver/xwayland-${vers}.tar.xz"
-#verify="${url}.sig"
+verify="${url}.sig"
 digest=""
 arch=`uname -m`
 build=B1
