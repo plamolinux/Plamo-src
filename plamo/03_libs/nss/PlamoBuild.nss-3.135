@@ -1,10 +1,10 @@
 #!/bin/sh
 ##############################################################
 pkgbase='nss'
-vers="3.133"
+vers="3.135"
 url="https://archive.mozilla.org/pub/security/${pkgbase}/releases/NSS_${vers//./_}_RTM/src/${pkgbase}-${vers}.tar.gz"
 verify=""
-digest="md5sum:712d9838ee2895504fd116a7a5f586e5"
+digest="md5sum:e43a471b800b2c9f834cd1b308921567"
 arch=`uname -m`
 build=B1
 src="${pkgbase}-${vers}"
