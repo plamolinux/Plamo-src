@@ -1,12 +1,12 @@
 #!/bin/sh
 ##############################################################
 pkgbase="dbus"
-vers="1.16.4"
+vers="1.16.6"
 url="https://dbus.freedesktop.org/releases/dbus/dbus-${vers}.tar.xz"
-verify=""
-digest="md5sum:b7ed0057777e1aa1bca3348e1aaeedb2"
+verify="${url}.asc"
+digest=""
 arch=`uname -m`
-build=B2
+build=B1
 src="dbus-${vers}"
 OPT_CONFIG="
 	--buildtype=release
