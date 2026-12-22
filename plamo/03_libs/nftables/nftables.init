@@ -1,0 +1,159 @@
+#!/bin/sh
+########################################################################
+# Begin nftables
+#
+# Description : Load nftables rules
+#
+########################################################################
+
+### BEGIN INIT INFO
+# Provides:          nftables
+# Required-Start:    $local_fs
+# Should-Start:
+# Required-Stop:     $local_fs
+# Should-Stop:
+# Default-Start:     3 4 5
+# Default-Stop:      0 1 2 6
+# Short-Description: Loads nftables rules.
+# Description:       nftables provides firewall for Linux systems.
+### END INIT INFO
+
+. /lib/lsb/init-functions
+
+NFT=/usr/sbin/nft
+CONFIG=/etc/sysconfig/nftables
+
+# このスクリプトが作ったテーブルの一覧 ("inet filter" のような行が並ぶ)。
+# libvirt や incus など、ほかのプログラムのテーブルを消さないために使う。
+STATE=/run/nftables.tables
+
+# lock で作るテーブル
+LOCK_TABLE="inet plamo_lock"
+
+# このスクリプトが作ったテーブルのうち、現在も存在するもの
+managed_tables() {
+    [ -f "$STATE" ] || return 0
+    $NFT list tables | sed 's/^table //' | grep -Fx -f "$STATE"
+}
+
+# 上のテーブルと lock 用テーブルを削除する nft コマンドを出力する
+delete_commands() {
+    managed_tables | sed 's/^/delete table /'
+    # 存在しなくてもエラーにならないように、add してから delete する
+    echo "add table $LOCK_TABLE"
+    echo "delete table $LOCK_TABLE"
+}
+
+# 削除と読み込みを 1 つのトランザクションで行う。
+# 設定に誤りがあれば何も変更されず、それまでのルールが残る。
+load() {
+    local out
+    # -e の出力のうち "add table" は、新しく作られたテーブルを示す
+    out=$( { delete_commands; echo "include \"$CONFIG\""; } | $NFT -e -f - ) ||
+        return 1
+    echo "$out" | sed -n 's/^add table \([^ ]* [^ ]*\).*/\1/p' |
+        grep -Fxv "$LOCK_TABLE" > "$STATE"
+    return 0
+}
+
+start() {
+    if [ ! -f "$CONFIG" ]; then
+        log_info_msg "Starting nftables... ($CONFIG not found)"
+        log_success_msg2
+        return 0
+    fi
+    log_info_msg "Starting nftables..."
+    load
+    result
+}
+
+clear() {
+    log_info_msg "Clearing nftables rules..."
+    delete_commands | $NFT -f - && rm -f "$STATE"
+    result
+}
+
+# 既存のルールは残したまま、lo 以外の通信をすべて破棄する
+lock() {
+    log_info_msg "Locking system nftables firewall..."
+    $NFT -f - <<EOF
+add table $LOCK_TABLE
+delete table $LOCK_TABLE
+table $LOCK_TABLE {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+    }
+    chain output {
+        type filter hook output priority filter; policy drop;
+        oifname "lo" accept
+    }
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}
+EOF
+    result
+}
+
+# このスクリプトが作ったテーブルだけを保存する
+save() {
+    local tables tmp
+    log_info_msg "Saving nftables rules..."
+    tables=$(managed_tables)
+    if [ -z "$tables" ]; then
+        echo " no tables loaded from $CONFIG" >&2
+        false
+        result
+        return
+    fi
+    tmp=$(mktemp "$CONFIG.XXXXXX") &&
+        echo "$tables" | while read -r family name; do
+            $NFT -s list table "$family" "$name" || exit 1
+        done > "$tmp" &&
+        { [ ! -f "$CONFIG" ] || cp -p "$CONFIG" "$CONFIG.old"; } &&
+        mv "$tmp" "$CONFIG"
+    result
+    [ $RETVAL -eq 0 ] || rm -f "$tmp"
+}
+
+# 直前のコマンドの結果を表示し、スクリプトの終了ステータスとして記録する
+result() {
+    RETVAL=$?
+    (exit $RETVAL)
+    evaluate_retval
+}
+
+RETVAL=0
+
+case "$1" in
+    start|restart)
+        start
+        ;;
+
+    stop|clear)
+        clear
+        ;;
+
+    lock)
+        lock
+        ;;
+
+    save)
+        save
+        ;;
+
+    status)
+        $NFT list ruleset
+        RETVAL=$?
+        ;;
+
+    *)
+        echo "Usage: $0 {start|stop|restart|clear|lock|status|save}"
+        exit 1
+        ;;
+esac
+
+exit $RETVAL
+
+# End /etc/init.d/nftables

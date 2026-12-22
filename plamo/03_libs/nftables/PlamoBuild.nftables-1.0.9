@@ -5,7 +5,7 @@ vers="1.0.9"
 url="https://netfilter.org/projects/${pkgbase}/files/${pkgbase}-${vers}.tar.xz"
 verify="${url}.sig"
 arch=`uname -m`
-build=B1
+build=B2
 src="${pkgbase}-${vers}"
 OPT_CONFIG="
 	--disable-static
@@ -93,6 +93,23 @@ if [ $opt_package -eq 1 ] ; then
 
   ( cd $docdir/nftables-${vers}/examples/nftables && mv -v *.nft .. )
   rmdir -v $docdir/nftables-${vers}/examples/nftables
+
+  # 起動スクリプトと設定ファイルのサンプル
+  install -Dm755 -v $W/nftables.init $P/etc/rc.d/init.d/nftables
+  install -Dm644 -v $W/nftables.sample $docdir/nftables-${vers}/nftables.sample
+
+  for i in $(seq 0 6)
+  do
+      install -dm755 -v $P/etc/rc.d/rc"$i".d
+      case $i in
+          3|4|5)
+              ln -sfv ../init.d/nftables $P/etc/rc.d/rc"$i".d/S19nftables
+              ;;
+          0|1|2|6)
+              ln -sfv ../init.d/nftables $P/etc/rc.d/rc"$i".d/K81nftables
+              ;;
+      esac
+  done
 
 ################################
 #      install tweaks
