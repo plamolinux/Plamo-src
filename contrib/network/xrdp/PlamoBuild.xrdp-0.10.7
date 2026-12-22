@@ -113,6 +113,7 @@ if [ $opt_package -eq 1 ] ; then
   install -v -Dm0755 $W/xrdp.init $P/etc/rc.d/init.d/xrdp
   install -v -Dm0755 $W/startwm.sh.plamo $P/etc/xrdp/startwm.sh
   install -v -Dm0755 $W/45-allow-colord.rules $P/etc/polkit-1/rules.d/45-allow-colord.rules
+  mv -v $P/etc/xrdp $P/etc/xrdp.dist
 
   mkdir -p $P/install
   cat <<EOF >> $P/install/initpkg
@@ -120,6 +121,18 @@ grep -q allowed_users /etc/X11/Xwrapper.config >/dev/null 2>&1
 if [ \$? -ne 0 ]; then
    echo "allowed_users=anybody" >> /etc/X11/Xwrapper.config
 fi
+if ! grep -q '^xrdp:' /etc/group; then
+    groupadd -r xrdp
+fi
+if ! grep -q '^xrdp:' /etc/passwd; then
+    useradd -r -g xrdp -d / -s /sbin/nologin -c 'xrdp daemon' xrdp
+fi
+if [ ! -d /etc/xrdp ]; then
+  mv /etc/xrdp.dist /etc/xrdp
+fi
+chgrp xrdp /etc/xrdp/rsakeys.ini /etc/xrdp/key.pem /etc/xrdp/cert.pem
+chmod 640 /etc/xrdp/rsakeys.ini /etc/xrdp/key.pem
+chmod 644 /etc/xrdp/cert.pem
 EOF
 
 ################################
