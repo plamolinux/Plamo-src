@@ -5,7 +5,7 @@ vers="1.0.9"
 url="https://netfilter.org/projects/${pkgbase}/files/${pkgbase}-${vers}.tar.xz"
 verify="${url}.sig"
 arch=`uname -m`
-build=B2
+build=B3
 src="${pkgbase}-${vers}"
 OPT_CONFIG="
 	--disable-static
@@ -97,6 +97,7 @@ if [ $opt_package -eq 1 ] ; then
   # 起動スクリプトと設定ファイルのサンプル
   install -Dm755 -v $W/nftables.init $P/etc/rc.d/init.d/nftables
   install -Dm644 -v $W/nftables.sample $docdir/nftables-${vers}/nftables.sample
+  install -Dm644 -v $W/README.iptables $docdir/nftables-${vers}/README.iptables
 
   for i in $(seq 0 6)
   do
