@@ -1,0 +1,44 @@
+# /etc/sysconfig/nftables のサンプル
+#
+# このファイルを /etc/sysconfig/nftables にコピーし、環境に合わせて編集して
+# ください。/etc/rc.d/init.d/nftables start で読み込まれます。
+#
+# 構文の確認: nft -c -f /etc/sysconfig/nftables
+#
+# 注意:
+# - "flush ruleset" は書かないでください。libvirt や incus など、ほかの
+#   プログラムが作ったルールも消えてしまいます。start を実行すると、前回
+#   このファイルから作られたテーブルは自動的に置き換えられます。
+# - テーブル名は、ほかのプログラムと重ならないものにしてください。特に
+#   "ip filter" や "ip nat" などは iptables コマンドが使います。
+# - "nftables save" を実行すると、このファイルは現在のルールで上書きされ、
+#   コメントや変数は失われます(元のファイルは nftables.old に残ります)。
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        ct state established,related accept
+        ct state invalid drop
+        iifname "lo" accept
+
+        # ping や IPv6 の近隣探索など
+        meta l4proto { icmp, ipv6-icmp } accept
+
+        # DHCPv6 クライアント
+        ip6 saddr fe80::/10 udp dport 546 accept
+
+        # ssh
+        tcp dport 22 accept
+    }
+
+    # libvirt や incus でコンテナや仮想マシンを動かす場合に通信を妨げない
+    # ように、転送は制限していません。
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
