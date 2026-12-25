@@ -5,7 +5,7 @@ vers="1.0.9"
 url="https://netfilter.org/projects/${pkgbase}/files/${pkgbase}-${vers}.tar.xz"
 verify="${url}.sig"
 arch=`uname -m`
-build=B3
+build=B4
 src="${pkgbase}-${vers}"
 OPT_CONFIG="
 	--disable-static
@@ -47,7 +47,7 @@ if [ $opt_download -eq 1 ] ; then
 fi
 
 if [ $opt_config -eq 1 ] ; then
-  if [ -d $B ] ; then rm -rf $B ; fi ; mkdir -p $B 
+  if [ -d $B ] ; then rm -rf $B ; fi ; cp -a $S $B
 ######################################################################
 #  don't copy sources, so need patch in the src dir
 ######################################################################
@@ -63,7 +63,6 @@ if [ $opt_config -eq 1 ] ; then
   # fi
 
   cd $B
-  export PKG_CONFIG_PATH=/usr/${libdir}/pkgconfig:/usr/share/pkgconfig:/opt/kde/${libdir}/pkgconfig
   export LDFLAGS='-Wl,--as-needed' 
   $S/configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --mandir='${prefix}'/share/man ${OPT_CONFIG}
     
@@ -81,6 +80,8 @@ if [ $opt_build -eq 1 ] ; then
     echo "build error. $0 script stop"
     exit 255
   fi
+  cd py
+  python -m build --wheel --no-isolation
 fi
 
 if [ $opt_package -eq 1 ] ; then
@@ -89,10 +90,10 @@ if [ $opt_package -eq 1 ] ; then
   cd $B
   export LDFLAGS='-Wl,--as-needed'
   make install DESTDIR=$P
-  pip install --root $P $S/py/
+  python -m installer --destdir=$P py/dist/*.whl
 
-  ( cd $docdir/nftables-${vers}/examples/nftables && mv -v *.nft .. )
-  rmdir -v $docdir/nftables-${vers}/examples/nftables
+  mv -v $docdir/nftables/examples/* $docdir/"$src"/examples/
+  rm -rfv $docdir/nftables
 
   # 起動スクリプトと設定ファイルのサンプル
   install -Dm755 -v $W/nftables.init $P/etc/rc.d/init.d/nftables
