@@ -1,10 +1,10 @@
 #!/bin/sh
 ##############################################################
 pkgbase="fcitx5"
-vers="5.1.23"
+vers="5.1.25"
 url="https://download.fcitx-im.org/fcitx5/fcitx5/fcitx5-${vers}.tar.zst"
-verify=""
-digest="https://download.fcitx-im.org/fcitx5/fcitx5/fcitx5-${vers}.tar.zst.sig"
+verify="${url}.sig"
+digest=""
 arch=`uname -m`
 build=B1
 src="fcitx5-${vers}"
