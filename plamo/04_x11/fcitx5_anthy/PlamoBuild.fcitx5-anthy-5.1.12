@@ -1,9 +1,9 @@
 #!/bin/sh
 ##############################################################
 pkgbase="fcitx5_anthy"
-vers="5.1.11"
+vers="5.1.12"
 url="https://download.fcitx-im.org/fcitx5/fcitx5-anthy/fcitx5-anthy-${vers}.tar.zst"
-verify=""
+verify="${url}.sig"
 digest=""
 arch=`uname -m`
 build=B1
