@@ -1,9 +1,9 @@
 #!/bin/sh
 ##############################################################
 pkgbase="fcitx5_qt"
-vers="5.1.16"
+vers="5.1.17"
 url="https://download.fcitx-im.org/fcitx5/fcitx5-qt/fcitx5-qt-${vers}.tar.zst"
-verify=""
+verify="${url}.sig"
 digest=""
 arch=`uname -m`
 build=B1
