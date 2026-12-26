@@ -1,7 +1,7 @@
 #!/bin/sh
 ##############################################################
 pkgbase="libime"
-vers="1.1.15"
+vers="1.1.18"
 url="https://download.fcitx-im.org/fcitx5/libime/libime-${vers}_dict.tar.zst"
 verify="https://download.fcitx-im.org/fcitx5/libime/libime-${vers}_dict.tar.zst.sig"
 digest=""
