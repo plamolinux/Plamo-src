@@ -1,9 +1,10 @@
 #!/bin/sh
 ##############################################################
 pkgbase='rsyslog'
-vers='8.2608.0'
-url="https://www.rsyslog.com/files/download/rsyslog/rsyslog-${vers}.tar.gz"
-digest="sha256sum:e3d60c83405268c422f95feec740455a1cc4b911d00bd8424d5d1272bc509b1a"
+vers='8.2612.1'
+url="https://github.com/rsyslog/rsyslog/releases/download/v${vers}/rsyslog-${vers}.tar.gz"
+verify="${url}.sha256"
+digest=""
 arch=`uname -m`
 build=B1
 src="${pkgbase}-${vers}"
