@@ -1,8 +1,9 @@
 #!/bin/sh
 ##############################################################
 pkgbase='xz'
-vers="5.4.1"
-url="http://tukaani.org/xz/xz-${vers}.tar.xz"
+vers="5.8.5"
+url="https://github.com/tukaani-project/xz/releases/download/v${vers}/xz-${vers}.tar.gz"
+verify="${url}.sig"
 arch=`uname -m`
 build=B1
 src="${pkgbase}-${vers}"
@@ -68,8 +69,9 @@ fi
     
 if [ $opt_build -eq 1 ] ; then
     cd $B
+NUMJOBS=${NUMJOBS:-" -j$(expr $(nproc) + 1) "}
     export LDFLAGS='-Wl,--as-needed'
-    make -j3
+    make $NUMJOBS
     if [ $? != 0 ]; then
 	echo "build error. $0 script stop"
 	exit 255
