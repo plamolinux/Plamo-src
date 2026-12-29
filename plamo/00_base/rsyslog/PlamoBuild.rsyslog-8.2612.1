@@ -6,7 +6,7 @@ url="https://github.com/rsyslog/rsyslog/releases/download/v${vers}/rsyslog-${ver
 verify="${url}.sha256"
 digest=""
 arch=`uname -m`
-build=B1
+build=B2
 src="${pkgbase}-${vers}"
 OPT_CONFIG="--sbindir=/sbin
 	--disable-impstats-push
@@ -14,7 +14,7 @@ OPT_CONFIG="--sbindir=/sbin
 	--enable-imfile
 	--enable-imptcp"
 DOCS='AUTHORS COPYING COPYING.ASL20 COPYING.LESSER ChangeLog INSTALL NEWS README README.md'
-patchfiles=''
+patchfiles='8320.patch'
 addfiles="rsyslog.conf rsyslog.logrotate rsyslogd.init"
 compress=tzst
 ##############################################################
