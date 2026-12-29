@@ -1,0 +1,406 @@
+From fb9484212c684268e4f2f619668d250116543af6 Mon Sep 17 00:00:00 2001
+From: Rainer Gerhards <rgerhards@adiscon.com>
+Date: Tue, 22 Dec 2026 21:41:52 +0000
+Subject: [PATCH] imtcp, imptcp, imhttp: report octet-count framing errors once
+
+The TCP inputs logged one or two error messages for every malformed
+octet count of a session. After the first one the stream is usually out
+of sync, so the following messages carry no further information.
+
+Report the first malformed octet count of a session (imhttp: of a
+request) only. Parsing, the fallback to octet stuffing and the lifetime
+of the session are unchanged. The notice about an oversize message is
+still written for each frame within maxFrameSize.
+
+Impact: framing errors are logged once per session, not per frame.
+
+The new tests *-framing-error-report-once.sh send several malformed
+frames per session and expect each error once and the regular message
+after them.
+
+Found by:
+- Anthropic (Claude OSS Scan, ANT-2026-IE35H6GH), 2026-11-23
+
+Assisted-by: Claude Code:claude-opus-5-5
+Assisted-by: Claude Code:claude-opus-5-6
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ contrib/imhttp/imhttp.c                       | 23 +++++++---
+ plugins/imptcp/imptcp.c                       | 37 ++++++++++-----
+ runtime/tcps_sess.c                           | 46 +++++++++++++------
+ runtime/tcps_sess.h                           |  1 +
+ tests/Makefile.am                             |  3 ++
+ ...-post-payload-framing-error-report-once.sh | 42 +++++++++++++++++
+ tests/imptcp-framing-error-report-once.sh     | 34 ++++++++++++++
+ tests/imtcp-framing-error-report-once.sh      | 34 ++++++++++++++
+ 8 files changed, 188 insertions(+), 32 deletions(-)
+ create mode 100755 tests/imhttp-post-payload-framing-error-report-once.sh
+ create mode 100755 tests/imptcp-framing-error-report-once.sh
+ create mode 100755 tests/imtcp-framing-error-report-once.sh
+
+diff --git a/contrib/imhttp/imhttp.c b/contrib/imhttp/imhttp.c
+index 46d15e0199..65952897b7 100644
+--- a/contrib/imhttp/imhttp.c
++++ b/contrib/imhttp/imhttp.c
+@@ -117,6 +117,7 @@ struct data_parse_s {
+     } inputState;
+     size_t iOctetsRemain; /* Number of Octets remaining in message */
+     enum { TCP_FRAMING_OCTET_STUFFING, TCP_FRAMING_OCTET_COUNTING } framingMode;
++    sbool bFramingErrReported; /* octet-count framing errors were reported once for this request */
+ };
+ 
+ struct modConfData_s {
+@@ -607,8 +608,16 @@ static rsRetVal processOctetMsgLen(const instanceConf_t *const inst, struct conn
+                 remoteAddr = (const char *)propGetSzStr(connWrkr->propRemoteAddr);
+             }
+ 
++            /* After the first malformed octet count the body usually is out of sync, so further
++             * reports carry no information. Report the first one of a request only.
++             */
++            const sbool bReportFramingErr = !connWrkr->parseState.bFramingErrReported;
++            if (ch != ' ' || connWrkr->parseState.iOctetsRemain < 1) {
++                connWrkr->parseState.bFramingErrReported = 1;
++            }
++
+             /* handle space delimeter */
+-            if (ch != ' ') {
++            if (ch != ' ' && bReportFramingErr) {
+                 LogError(0, NO_ERRCODE,
+                          "Framing Error in received TCP message "
+                          "from peer: (ip) %s: to input: %s, delimiter is not "
+@@ -617,11 +626,13 @@ static rsRetVal processOctetMsgLen(const instanceConf_t *const inst, struct conn
+             }
+ 
+             if (connWrkr->parseState.iOctetsRemain < 1) {
+-                LogError(0, NO_ERRCODE,
+-                         "Framing Error in received TCP message"
+-                         " from peer: (ip) %s: delimiter is not "
+-                         "SP but has ASCII value %d.",
+-                         remoteAddr, ch);
++                if (bReportFramingErr) {
++                    LogError(0, NO_ERRCODE,
++                             "Framing Error in received TCP message"
++                             " from peer: (ip) %s: delimiter is not "
++                             "SP but has ASCII value %d.",
++                             remoteAddr, ch);
++                }
+             } else if (connWrkr->parseState.iOctetsRemain > s_iMaxLine) {
+                 DBGPRINTF("truncating message with %zu octets - max msg size is %zu\n",
+                           connWrkr->parseState.iOctetsRemain, s_iMaxLine);
+diff --git a/plugins/imptcp/imptcp.c b/plugins/imptcp/imptcp.c
+index 5151b1137d..6edde2a50b 100644
+--- a/plugins/imptcp/imptcp.c
++++ b/plugins/imptcp/imptcp.c
+@@ -340,6 +340,7 @@ struct ptcpsess_s {
+     sbool bSPFramingFix;
+     enum { eAtStrtFram, eInOctetCnt, eInMsg, eInMsgTruncation } inputState; /* our current state */
+     sbool bFrameOversize; /* current frame exceeded maxMessageSize before submit */
++    sbool bFramingErrReported; /* octet-count framing errors were reported once for this session */
+     int iOctetsRemain; /* Number of Octets remaining in message */
+     TCPFRAMINGMODE eFraming;
+     uchar *pMsg; /* message (fragment) received */
+@@ -1266,7 +1267,14 @@ static rsRetVal ATTR_NONNULL(1, 2) processDataRcvd(ptcpsess_t *const __restrict_
+             DBGPRINTF("TCP Message with octet-counter, size %d.\n", pThis->iOctetsRemain);
+             prop.GetString(pThis->peerName, &propPeerName, &lenPeerName);
+             prop.GetString(pThis->peerIP, &propPeerIP, &lenPeerIP);
+-            if (c != ' ') {
++            /* After the first malformed octet count the stream usually is out of sync, so further
++             * reports carry no information. Report the first one of a session only.
++             */
++            const sbool bReportFramingErr = !pThis->bFramingErrReported;
++            if (c != ' ' || pThis->iOctetsRemain < 1 || pThis->iOctetsRemain > pThis->pLstn->pSrv->maxFrameSize) {
++                pThis->bFramingErrReported = 1;
++            }
++            if (c != ' ' && bReportFramingErr) {
+                 LogError(0, NO_ERRCODE,
+                          "imptcp: Framing Error in received TCP message "
+                          "from peer: (hostname) %s, (ip) %s: delimiter is not "
+@@ -1275,19 +1283,24 @@ static rsRetVal ATTR_NONNULL(1, 2) processDataRcvd(ptcpsess_t *const __restrict_
+             }
+             if (pThis->iOctetsRemain < 1) {
+                 /* TODO: handle the case where the octet count is 0! */
+-                LogError(0, NO_ERRCODE,
+-                         "imptcp: Framing Error in received TCP message"
+-                         " from peer: (hostname) %s, (ip) %s: invalid octet count %d.",
+-                         propPeerName, propPeerIP, pThis->iOctetsRemain);
++                if (bReportFramingErr) {
++                    LogError(0, NO_ERRCODE,
++                             "imptcp: Framing Error in received TCP message"
++                             " from peer: (hostname) %s, (ip) %s: invalid octet count %d.",
++                             propPeerName, propPeerIP, pThis->iOctetsRemain);
++                }
+                 pThis->eFraming = TCP_FRAMING_OCTET_STUFFING;
+             } else if (pThis->iOctetsRemain > pThis->max_line) {
+                 pThis->bFrameOversize = 1;
+                 /* while we can not do anything against it, we can at least log an indication
+                  * that something went wrong) -- rgerhards, 2008-03-14
++                 * A frame above maxFrameSize is not consumed as counted (see below), so for it
++                 * this message is limited like the framing errors.
+                  */
+                 DBGPRINTF("truncating message with %d octets - max msg size is %d\n", pThis->iOctetsRemain,
+                           pThis->max_line);
+-                if (oversizeOptsReport(&pThis->pLstn->pSrv->inst->oversize, 1)) {
++                if ((pThis->iOctetsRemain <= pThis->pLstn->pSrv->maxFrameSize || bReportFramingErr) &&
++                    oversizeOptsReport(&pThis->pLstn->pSrv->inst->oversize, 1)) {
+                     LogError(0, NO_ERRCODE,
+                              "imptcp: received oversize message from peer: "
+                              "(hostname) %s, (ip) %s: size is %d bytes, max msg "
+@@ -1296,11 +1309,13 @@ static rsRetVal ATTR_NONNULL(1, 2) processDataRcvd(ptcpsess_t *const __restrict_
+                 }
+             }
+             if (pThis->iOctetsRemain > pThis->pLstn->pSrv->maxFrameSize) {
+-                LogError(0, NO_ERRCODE,
+-                         "imptcp: Framing Error in received TCP message "
+-                         "from peer: (hostname) %s, (ip) %s: frame too large: %d, "
+-                         "change to octet stuffing",
+-                         propPeerName, propPeerIP, pThis->iOctetsRemain);
++                if (bReportFramingErr) {
++                    LogError(0, NO_ERRCODE,
++                             "imptcp: Framing Error in received TCP message "
++                             "from peer: (hostname) %s, (ip) %s: frame too large: %d, "
++                             "change to octet stuffing",
++                             propPeerName, propPeerIP, pThis->iOctetsRemain);
++                }
+                 pThis->eFraming = TCP_FRAMING_OCTET_STUFFING;
+             } else {
+                 pThis->iMsg = 0;
+diff --git a/runtime/tcps_sess.c b/runtime/tcps_sess.c
+index c189e96fb4..ca87e69da1 100644
+--- a/runtime/tcps_sess.c
++++ b/runtime/tcps_sess.c
+@@ -742,7 +742,14 @@ static rsRetVal ATTR_NONNULL(1) processDataRcvd(tcps_sess_t *pThis,
+             const char *const peerName = propGetSzStrOrDefault(pThis->fromHost, "(hostname unknown)");
+             const char *const peerIP = propGetSzStrOrDefault(pThis->fromHostIP, "(IP unknown)");
+             const char *const peerPort = propGetSzStrOrDefault(pThis->fromHostPort, "(port unknown)");
+-            if (c != ' ') {
++            /* After the first malformed octet count the stream usually is out of sync, so further
++             * reports carry no information. Report the first one of a session only.
++             */
++            const sbool bReportFramingErr = !pThis->bFramingErrReported;
++            if (c != ' ' || pThis->iOctetsRemain < 1 || pThis->iOctetsRemain > pThis->pSrv->maxFrameSize) {
++                pThis->bFramingErrReported = 1;
++            }
++            if (c != ' ' && bReportFramingErr) {
+                 LogError(0, NO_ERRCODE,
+                          "imtcp %s: Framing Error in received TCP message from "
+                          "peer: (hostname) %s, (ip) %s, (port) %s: delimiter is not SP but has "
+@@ -750,28 +757,37 @@ static rsRetVal ATTR_NONNULL(1) processDataRcvd(tcps_sess_t *pThis,
+                          cnf_params->pszInputName, peerName, peerIP, peerPort, c);
+             }
+             if (pThis->iOctetsRemain < 1) {
+-                LogError(0, NO_ERRCODE,
+-                         "imtcp %s: Framing Error in received TCP message from "
+-                         "peer: (hostname) %s, (ip) %s, (port) %s: invalid octet count %d.",
+-                         cnf_params->pszInputName, peerName, peerIP, peerPort, pThis->iOctetsRemain);
++                if (bReportFramingErr) {
++                    LogError(0, NO_ERRCODE,
++                             "imtcp %s: Framing Error in received TCP message from "
++                             "peer: (hostname) %s, (ip) %s, (port) %s: invalid octet count %d.",
++                             cnf_params->pszInputName, peerName, peerIP, peerPort, pThis->iOctetsRemain);
++                }
+                 pThis->eFraming = TCP_FRAMING_OCTET_STUFFING;
+             } else if (pThis->iOctetsRemain > pThis->iMaxLine) {
+                 pThis->bFrameOversize = 1;
+                 /* while we can not do anything against it, we can at least log an indication
+                  * that something went wrong) -- rgerhards, 2008-03-14
++                 * A frame above maxFrameSize is not consumed as counted (see below), so for it
++                 * this message is limited like the framing errors.
+                  */
+-                LogError(0, NO_ERRCODE,
+-                         "imtcp %s: received oversize message from peer: "
+-                         "(hostname) %s, (ip) %s, (port) %s: size is %d bytes, max msg size "
+-                         "is %d, truncating...",
+-                         cnf_params->pszInputName, peerName, peerIP, peerPort, pThis->iOctetsRemain, pThis->iMaxLine);
++                if (pThis->iOctetsRemain <= pThis->pSrv->maxFrameSize || bReportFramingErr) {
++                    LogError(0, NO_ERRCODE,
++                             "imtcp %s: received oversize message from peer: "
++                             "(hostname) %s, (ip) %s, (port) %s: size is %d bytes, max msg size "
++                             "is %d, truncating...",
++                             cnf_params->pszInputName, peerName, peerIP, peerPort, pThis->iOctetsRemain,
++                             pThis->iMaxLine);
++                }
+             }
+             if (pThis->iOctetsRemain > pThis->pSrv->maxFrameSize) {
+-                LogError(0, NO_ERRCODE,
+-                         "imtcp %s: Framing Error in received TCP message from "
+-                         "peer: (hostname) %s, (ip) %s, (port) %s: frame too large: %d, change "
+-                         "to octet stuffing",
+-                         cnf_params->pszInputName, peerName, peerIP, peerPort, pThis->iOctetsRemain);
++                if (bReportFramingErr) {
++                    LogError(0, NO_ERRCODE,
++                             "imtcp %s: Framing Error in received TCP message from "
++                             "peer: (hostname) %s, (ip) %s, (port) %s: frame too large: %d, change "
++                             "to octet stuffing",
++                             cnf_params->pszInputName, peerName, peerIP, peerPort, pThis->iOctetsRemain);
++                }
+                 pThis->eFraming = TCP_FRAMING_OCTET_STUFFING;
+             } else {
+                 pThis->iMsg = 0;
+diff --git a/runtime/tcps_sess.h b/runtime/tcps_sess.h
+index f92454a4bf..e44c822705 100644
+--- a/runtime/tcps_sess.h
++++ b/runtime/tcps_sess.h
+@@ -62,6 +62,7 @@ struct tcps_sess_s {
+         } inputState; /* our current state */
+         sbool bFrameOversize; /* current frame exceeded maxMessageSize before submit */
+         sbool bFrameOversizeReported; /* delimiter-framed overflow was reported once for this frame */
++        sbool bFramingErrReported; /* octet-count framing errors were reported once for this session */
+         int iOctetsRemain; /* Number of Octets remaining in message */
+         TCPFRAMINGMODE eFraming;
+         uchar *pMsg; /* message (fragment) received */
+diff --git a/tests/Makefile.am b/tests/Makefile.am
+index d689660c63..dda74ea077 100644
+--- a/tests/Makefile.am
++++ b/tests/Makefile.am
+@@ -1253,6 +1253,7 @@ TESTS_IMTCP = \
+ 	imtcp-starvation-1.sh \
+ 	imtcp-starvation-1-single.sh \
+ 	imtcp-maxFrameSize.sh \
++	imtcp-framing-error-report-once.sh \
+ 	imtcp-msg-truncation-on-number.sh \
+ 	imtcp-msg-truncation-on-number2.sh \
+ 	imtcp-netns.sh \
+@@ -1900,6 +1901,7 @@ TESTS_IMHTTP = \
+ 	imhttp-post-payload-invalid-gzip.sh \
+ 	imhttp-post-payload-compress-size-limit.sh \
+ 	imhttp-post-payload-octet-oversize.sh \
++	imhttp-post-payload-framing-error-report-once.sh \
+ 	imhttp-post-payload-basic-auth-challenge.sh \
+ 	imhttp-getrequest-file.sh \
+ 	imhttp-healthcheck.sh \
+@@ -2109,6 +2111,7 @@ TESTS_IMPTCP = \
+ 	imptcp_addtlframedelim.sh \
+ 	imptcp_conndrop.sh \
+ 	imptcp_no_octet_counted.sh \
++	imptcp-framing-error-report-once.sh \
+ 	imptcp-oversize-errorfile-truncate.sh \
+ 	imptcp_multi_line.sh \
+ 	imptcp_spframingfix.sh \
+diff --git a/tests/imhttp-post-payload-framing-error-report-once.sh b/tests/imhttp-post-payload-framing-error-report-once.sh
+new file mode 100755
+index 0000000000..e42456ddc3
+--- /dev/null
++++ b/tests/imhttp-post-payload-framing-error-report-once.sh
+@@ -0,0 +1,42 @@
++#!/bin/bash
++# SPDX-License-Identifier: Apache-2.0
++# Check that imhttp reports octet-count framing errors only for the first
++# malformed frame of a request.
++# One request body holds 50 frames "0x" (no SP after the count, count is 0)
++# and then the valid frame "5 hello". The test passes if the two error messages
++# for a bad frame are logged exactly once each and "hello" is still received.
++. ${srcdir:=.}/diag.sh init
++check_command_available timeout
++generate_conf
++IMHTTP_PORT_FILE="$RSYSLOG_DYNNAME.imhttp.port"
++BODY=${RSYSLOG_DYNNAME}.octet-body
++add_conf '
++global(processInternalMessages="on")
++module(load="../contrib/imhttp/.libs/imhttp"
++       ports="0"
++       listenPortFileName="'$IMHTTP_PORT_FILE'")
++input(type="imhttp" endpoint="/postrequest"
++      supportoctetcountedframing="on")
++
++action(type="omfile" file="'$RSYSLOG_OUT_LOG'")
++'
++startup
++assign_file_content IMHTTP_PORT "$IMHTTP_PORT_FILE"
++
++for i in $(seq 50); do printf '0x'; done > $BODY
++printf '5 hello' >> $BODY
++
++ret=$(timeout 10 curl -s -o /dev/null --write-out '%{http_code}' \
++  --data-binary @"$BODY" http://localhost:$IMHTTP_PORT/postrequest)
++echo "response: $ret"
++if [ "$ret" != "200" ]; then
++	echo "ERROR: request with malformed octet counts did not complete successfully"
++	error_exit 1
++fi
++
++wait_queueempty
++shutdown_when_empty
++wait_shutdown
++content_count_check "Framing Error in received TCP message" 2
++content_check "hello"
++exit_test
+diff --git a/tests/imptcp-framing-error-report-once.sh b/tests/imptcp-framing-error-report-once.sh
+new file mode 100755
+index 0000000000..fcdaaa007a
+--- /dev/null
++++ b/tests/imptcp-framing-error-report-once.sh
+@@ -0,0 +1,34 @@
++#!/bin/bash
++# SPDX-License-Identifier: Apache-2.0
++# Check that imptcp reports octet-count framing errors only for the first
++# malformed frame of a session.
++# One session sends 50 lines "0x" (no SP after the count, count is 0), a second
++# one 50 lines "999999 " (count above maxFrameSize). The test passes if each
++# of the four resulting error messages is logged exactly once and if the
++# regular message that follows on each session is still received.
++. ${srcdir:=.}/diag.sh init
++generate_conf
++add_conf '
++global(processInternalMessages="on")
++module(load="../plugins/imptcp/.libs/imptcp")
++input(type="imptcp" address="127.0.0.1" port="0" listenPortFileName="'$RSYSLOG_DYNNAME'.tcpflood_port")
++
++action(type="omfile" file="'$RSYSLOG_OUT_LOG'")
++'
++startup
++for i in $(seq 50); do printf '0x\n'; done > $RSYSLOG_DYNNAME.bad-delimiter
++printf '<14>host tag: after-bad-delimiter\n' >> $RSYSLOG_DYNNAME.bad-delimiter
++for i in $(seq 50); do printf '999999 \n'; done > $RSYSLOG_DYNNAME.too-large
++printf '<14>host tag: after-too-large\n' >> $RSYSLOG_DYNNAME.too-large
++tcpflood -I $RSYSLOG_DYNNAME.bad-delimiter
++tcpflood -I $RSYSLOG_DYNNAME.too-large
++shutdown_when_empty
++wait_shutdown
++
++content_count_check "delimiter is not SP" 1
++content_count_check "invalid octet count" 1
++content_count_check "received oversize message from peer" 1
++content_count_check "frame too large" 1
++content_check "after-bad-delimiter"
++content_check "after-too-large"
++exit_test
+diff --git a/tests/imtcp-framing-error-report-once.sh b/tests/imtcp-framing-error-report-once.sh
+new file mode 100755
+index 0000000000..2184501e17
+--- /dev/null
++++ b/tests/imtcp-framing-error-report-once.sh
+@@ -0,0 +1,34 @@
++#!/bin/bash
++# SPDX-License-Identifier: Apache-2.0
++# Check that imtcp reports octet-count framing errors only for the first
++# malformed frame of a session.
++# One session sends 50 lines "0x" (no SP after the count, count is 0), a second
++# one 50 lines "999999 " (count above maxFrameSize). The test passes if each
++# of the four resulting error messages is logged exactly once and if the
++# regular message that follows on each session is still received.
++. ${srcdir:=.}/diag.sh init
++generate_conf
++add_conf '
++global(processInternalMessages="on")
++module(load="../plugins/imtcp/.libs/imtcp")
++input(type="imtcp" address="127.0.0.1" port="0" listenPortFileName="'$RSYSLOG_DYNNAME'.tcpflood_port")
++
++action(type="omfile" file="'$RSYSLOG_OUT_LOG'")
++'
++startup
++for i in $(seq 50); do printf '0x\n'; done > $RSYSLOG_DYNNAME.bad-delimiter
++printf '<14>host tag: after-bad-delimiter\n' >> $RSYSLOG_DYNNAME.bad-delimiter
++for i in $(seq 50); do printf '999999 \n'; done > $RSYSLOG_DYNNAME.too-large
++printf '<14>host tag: after-too-large\n' >> $RSYSLOG_DYNNAME.too-large
++tcpflood -I $RSYSLOG_DYNNAME.bad-delimiter
++tcpflood -I $RSYSLOG_DYNNAME.too-large
++shutdown_when_empty
++wait_shutdown
++
++content_count_check "delimiter is not SP" 1
++content_count_check "invalid octet count" 1
++content_count_check "received oversize message from peer" 1
++content_count_check "frame too large" 1
++content_check "after-bad-delimiter"
++content_check "after-too-large"
++exit_test
