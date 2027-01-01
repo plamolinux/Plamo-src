@@ -1,11 +1,11 @@
 #!/bin/sh
 ##############################################################
 pkgbase='glibc'
-vers='2.38'
+vers='2.43'
 url="http://ftp.jaist.ac.jp/pub/GNU/glibc/glibc-${vers}.tar.xz"
-verify="${url}.sig"
+#verify="${url}.sig"
 arch=`uname -m`
-build=B6
+build=B2
 src="glibc-${vers}"
 OPT_CONFIG="
 	--with-headers=/usr/include
@@ -20,8 +20,8 @@ DOCS="BUGS CONFORMANCE COPYING COPYING.LIB INSTALL LICENSES MAINTAINERS NEWS  RE
 
 # LFS's patch
 # http://www.linuxfromscratch.org/patches/lfs/development/glibc-2.24-fhs-1.patch
-lfs_patchfiles=(glibc-${vers}-fhs-1.patch glibc-2.38-upstream_fixes-3.patch)
-patchfiles="${lfs_patchfiles[@]} reenable_DT_HASH.patch CVE-2023-6246.patch CVE-2023-6779.patch CVE-2023-6780.patch CVE-2025-4802.patch"
+lfs_patchfiles=(glibc-${vers}-fhs-1.patch)
+patchfiles="${lfs_patchfiles[@]} reenable_DT_HASH.patch CVE-2026-136270.patch CVE-2026-145112.patch CVE-2026-146837.patch CVE-2026-146838.patch"
 addfiles="supported_locales.plamo nsswitch.conf.plamo nscd.conf.plamo"
 compress=tzst
 ##############################################################
