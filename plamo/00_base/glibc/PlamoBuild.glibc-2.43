@@ -21,7 +21,7 @@ DOCS="BUGS CONFORMANCE COPYING COPYING.LIB INSTALL LICENSES MAINTAINERS NEWS  RE
 # LFS's patch
 # http://www.linuxfromscratch.org/patches/lfs/development/glibc-2.24-fhs-1.patch
 lfs_patchfiles=(glibc-${vers}-fhs-1.patch)
-patchfiles="${lfs_patchfiles[@]} reenable_DT_HASH.patch CVE-2026-136270.patch CVE-2026-145112.patch CVE-2026-146837.patch"
+patchfiles="${lfs_patchfiles[@]} reenable_DT_HASH.patch CVE-2026-136270.patch CVE-2026-145112.patch CVE-2026-146837.patch CVE-2026-146838.patch"
 addfiles="supported_locales.plamo nsswitch.conf.plamo nscd.conf.plamo"
 compress=tzst
 ##############################################################
